@@ -2,6 +2,13 @@
 
 A [Cider](https://cider.sh/) plugin that syncs the active [Omarchy](https://omarchy.org/) theme with Cider: colors, light/dark appearance, and the active wallpaper as Cider's **Home Wallpaper**.
 
+# Demo
+
+
+https://github.com/user-attachments/assets/816351ba-1c95-4f98-b31d-07a199930c61
+
+
+
 > [!WARNING]
 > **AI-generated code notice:** this project was mostly built with AI-generated code, under manual review and testing. Although it is intended to work with Cider 4.1.0 and Omarchy, it may contain bugs or unexpected behavior. Use it at your own risk.
 
