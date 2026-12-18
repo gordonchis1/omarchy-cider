@@ -1,0 +1,8 @@
+[Unit]
+Description=Sync Omarchy's active background into Cider's themes directory
+# El helper ya deduplica y serializa con flock; no limitar ráfagas de cambios.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/omarchy-cider-background

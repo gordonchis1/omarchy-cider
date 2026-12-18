@@ -1,0 +1,131 @@
+#!/bin/bash
+# Omarchy theme-set hook: vuelca los colores del tema activo a un CSS que
+# Cider vigila en ~/.config/cider/themes/omarchy/main.css.
+#
+# Instalar:  omarchy hook install theme-set ./cider-theme
+# Omarchy lo llama en cada `omarchy theme set` con $1 = slug del tema.
+
+set -euo pipefail
+
+slug="${1:-unknown}"
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current"
+colors="$state_dir/theme/colors.toml"
+theme_name="$(cat "$state_dir/theme.name" 2>/dev/null || echo "$slug")"
+
+cider_data="${CIDER_USER_DATA:-$HOME/.config/cider}"
+out_dir="$cider_data/themes/omarchy"
+out_css="$out_dir/main.css"
+out_meta="$out_dir/omarchy.json"
+
+[[ -f $colors ]] || exit 0
+
+# Resolver todos los colores del tema en un array asociativo.
+declare -A c=()
+while IFS=$'\t' read -r key value; do
+  [[ -n $key ]] && c["$key"]="$value"
+done < <(omarchy-theme-color --file "$colors" --all)
+
+bg="${c[background]:-${c[dark_background]:-#1a1b26}}"
+bg_alt="${c[lighter_background]:-${c[background]:-#24283b}}"
+fg="${c[foreground]:-#c0caf5}"
+muted="${c[dark_foreground]:-${c[muted]:-#565f89}}"
+accent="${c[accent]:-${c[blue]:-#7aa2f7}}"
+sel_bg="${c[selection_background]:-${c[selection]:-#292e42}}"
+mode="${c[mode]:-dark}"
+[[ $mode == light ]] || mode=dark
+
+json_name="${theme_name//\\/\\\\}"
+json_name="${json_name//\"/\\\"}"
+
+hex_to_rgb() {
+  local h="${1#\#}"
+  if (( ${#h} == 3 )); then
+    h="${h:0:1}${h:0:1}${h:1:1}${h:1:1}${h:2:1}${h:2:1}"
+  fi
+  if [[ $h =~ ^[0-9a-fA-F]{6}$ ]]; then
+    printf '%d, %d, %d' "0x${h:0:2}" "0x${h:2:2}" "0x${h:4:2}"
+  else
+    printf '122, 162, 247'
+  fi
+}
+accent_rgb="$(hex_to_rgb "$accent")"
+
+mkdir -p "$out_dir"
+
+# Escritura atómica: Cider nunca debe leer un CSS o JSON a medias.
+tmp="$(mktemp "$out_dir/.main.css.XXXXXX")"
+tmp_meta="$(mktemp "$out_dir/.omarchy.json.XXXXXX")"
+trap 'rm -f "$tmp" "$tmp_meta"' EXIT
+
+cat > "$tmp" <<CSS
+/* Generado por el hook de Omarchy — tema: ${theme_name}. No editar a mano. */
+
+:root, html body, html body.body--dark, html body.body--light, .st-scope {
+  color-scheme: ${mode} !important;
+
+  /* Fondos */
+  --pageBG: ${bg};
+  --shelfBG: ${bg_alt};
+  --opaqueShelfBG: ${bg_alt};
+  --fallbackMaterialBG: ${bg};
+  --settingsSurfaceBg: ${bg_alt};
+  --playerBackground: color-mix(in srgb, ${bg} 88%, transparent);
+  --playerBackgroundFallback: color-mix(in srgb, ${bg} 97%, transparent);
+  --cardHoverColor: color-mix(in srgb, ${fg} 12%, transparent);
+  --contextMenuBorderColor: color-mix(in srgb, ${fg} 16%, transparent);
+  --hudBGColor: ${bg_alt};
+  --hudTextColor: ${fg};
+
+  /* Texto */
+  --textDefault: ${fg};
+  --textOpposite: ${bg};
+  --textColor: ${fg};
+  --labelPrimary: ${fg};
+  --contextMenuTextColor: ${fg};
+  --contextMenuOverrideTextColor: ${fg};
+  --systemPrimary: color-mix(in srgb, ${fg} 88%, transparent);
+  --systemSecondary: color-mix(in srgb, ${fg} 60%, transparent);
+  --st-text: ${fg};
+  --st-text-2: color-mix(in srgb, ${fg} 72%, transparent);
+  --st-text-3: color-mix(in srgb, ${fg} 56%, transparent);
+
+  /* Acento */
+  --keyColor: ${accent};
+  --keyColor-rgb: ${accent_rgb};
+  --keyColorBG: ${accent};
+  --keyColor-rollover: color-mix(in srgb, ${accent} 88%, white);
+  --keyColor-pressed: color-mix(in srgb, ${accent} 82%, black);
+  --keyColor-deepPressed: color-mix(in srgb, ${accent} 70%, black);
+  --musicKeyColor: ${accent};
+  --musicKeyColor-rollover: color-mix(in srgb, ${accent} 88%, white);
+  --musicKeyColor-pressed: color-mix(in srgb, ${accent} 82%, black);
+  --musicKeyColor-deepPressed: color-mix(in srgb, ${accent} 70%, black);
+  --st-accent: ${accent};
+
+  /* Selección y foco */
+  --selectionColor: ${sel_bg};
+  --outlineColor: ${accent};
+}
+CSS
+
+printf '{"name":"%s","mode":"%s"}\n' "$json_name" "$mode" > "$tmp_meta"
+
+mv -f "$tmp" "$out_css"
+mv -f "$tmp_meta" "$out_meta"
+trap - EXIT
+
+# Opcional: que Cider lo liste en Apariencia como tema seleccionable.
+if [[ ! -f "$out_dir/theme.yml" ]]; then
+  cat > "$out_dir/theme.yml" <<'YML'
+name: Omarchy
+stylesheets:
+  - file: main.css
+    name: Omarchy
+    description: Colores generados desde el tema activo de Omarchy
+YML
+fi
+
+# Copiar también el fondo activo de Omarchy para el Home Wallpaper de Cider.
+if [[ -x "$HOME/.local/bin/omarchy-cider-background" ]]; then
+  "$HOME/.local/bin/omarchy-cider-background" || true
+fi

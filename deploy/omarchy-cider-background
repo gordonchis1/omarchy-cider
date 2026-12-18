@@ -1,0 +1,116 @@
+#!/bin/bash
+# Sincroniza el fondo activo de Omarchy a ~/.config/cider/themes/omarchy/ para
+# que el plugin de Cider lo use como Home Wallpaper.
+#
+# - Imágenes: se copian tal cual.
+# - Vídeos: se extrae un fotograma con ffmpeg y se usa como fondo estático
+#   (Cider no puede cargar directamente un mp4 del servidor local).
+#
+# Lo llaman el hook theme-set.d/cider-theme y la unidad de usuario
+# omarchy-cider-background.path (para cambios solo de fondo).
+
+set -euo pipefail
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current"
+source_bg="$(readlink -f "$state_dir/background" 2>/dev/null || true)"
+cider_data="${CIDER_USER_DATA:-$HOME/.config/cider}"
+out_dir="$cider_data/themes/omarchy"
+manifest="$out_dir/background.json"
+
+[[ -n $source_bg && -f $source_bg ]] || exit 0
+
+ext="${source_bg##*.}"
+ext="${ext,,}"
+case "$ext" in
+  jpg|jpeg|png|webp|gif|avif|bmp)
+    kind=image
+    ;;
+  mp4|m4v|webm|mkv|mov|avi|ogv|flv|wmv)
+    kind=video
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+
+# Serializa con el hook y con la unidad systemd si coinciden.
+runtime_dir="${XDG_RUNTIME_DIR:-/tmp}"
+mkdir -p "$runtime_dir"
+exec 9>"$runtime_dir/omarchy-cider-background.lock"
+flock 9
+
+mkdir -p "$out_dir"
+
+if [[ $kind == image ]]; then
+  dest_name="background.$ext"
+  dest="$out_dir/$dest_name"
+  json="$(printf '{"file":"%s"}' "$dest_name")"
+
+  # Si la copia y el manifiesto ya coinciden, no tocar nada (evita themes-update).
+  if [[ -f $dest ]] && cmp -s -- "$source_bg" "$dest" \
+    && [[ -f $manifest ]] && [[ "$(cat "$manifest")" == "$json" ]]; then
+    exit 0
+  fi
+
+  tmp_bg="$(mktemp "$out_dir/.background.XXXXXX")"
+  tmp_json="$(mktemp "$out_dir/.background.json.XXXXXX")"
+  trap 'rm -f -- "$tmp_bg" "$tmp_json"' EXIT
+
+  cp -f -- "$source_bg" "$tmp_bg"
+  chmod 644 "$tmp_bg"
+  printf '%s\n' "$json" > "$tmp_json"
+else
+  dest_name="background.jpg"
+  dest="$out_dir/$dest_name"
+
+  # Firma del vídeo origen: evita reextraer el fotograma en cada evento.
+  source_sig="$(
+    printf '%s|%s' "$source_bg" "$(stat -c '%s|%y|%i' -- "$source_bg")" \
+      | sha256sum | cut -d' ' -f1
+  )"
+  json="$(printf '{"file":"%s","kind":"video-frame","source":"%s"}' "$dest_name" "$source_sig")"
+
+  if [[ -s $dest && -f $manifest ]] && [[ "$(cat "$manifest")" == "$json" ]]; then
+    exit 0
+  fi
+
+  if ! command -v ffmpeg >/dev/null 2>&1; then
+    echo "omarchy-cider-background: ffmpeg no está instalado; se omite el fondo de vídeo $source_bg" >&2
+    exit 0
+  fi
+
+  tmp_bg="$(mktemp --suffix=.jpg "$out_dir/.background-frame.XXXXXX")"
+  tmp_json="$(mktemp "$out_dir/.background.json.XXXXXX")"
+  trap 'rm -f -- "$tmp_bg" "$tmp_json"' EXIT
+
+  scale="scale='min(3840,iw)':'min(2160,ih)':force_original_aspect_ratio=decrease:flags=lanczos"
+
+  # Busca un fotograma ~1 s dentro (evita fundidos negros iniciales); si el
+  # vídeo es más corto o falla el seek, cae al primer fotograma.
+  if ! { ffmpeg -hide_banner -loglevel error -y -ss 1 -i "$source_bg" \
+      -frames:v 1 -vf "$scale" -q:v 2 -update 1 "$tmp_bg" 2>/dev/null \
+      && [[ -s $tmp_bg ]]; }; then
+    rm -f -- "$tmp_bg"
+    if ! { ffmpeg -hide_banner -loglevel error -y -i "$source_bg" \
+        -frames:v 1 -vf "$scale" -q:v 2 -update 1 "$tmp_bg" 2>/dev/null \
+        && [[ -s $tmp_bg ]]; }; then
+      echo "omarchy-cider-background: no se pudo extraer un fotograma de $source_bg" >&2
+      exit 0
+    fi
+  fi
+
+  chmod 644 "$tmp_bg"
+  printf '%s\n' "$json" > "$tmp_json"
+fi
+
+# Primero la imagen y luego el manifiesto: el plugin nunca lee una ruta que aún no existe.
+mv -f -- "$tmp_bg" "$dest"
+mv -f -- "$tmp_json" "$manifest"
+trap - EXIT
+
+# Limpia copias antiguas con otra extensión.
+for old in "$out_dir"/background.*; do
+  [[ -e $old ]] || continue
+  [[ "$old" == "$dest" || "$old" == "$manifest" ]] && continue
+  rm -f -- "$old"
+done

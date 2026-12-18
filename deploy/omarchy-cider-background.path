@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch Omarchy's active theme state for background changes
+
+[Path]
+# PathChanged sobre el symlink background no dispara al reemplazarlo;
+# vigilamos su directorio y el helper ignora cambios que no sean del fondo.
+PathChanged=%h/.local/state/omarchy/current
+Unit=omarchy-cider-background.service
+
+[Install]
+WantedBy=default.target
